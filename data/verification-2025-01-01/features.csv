@@ -1,0 +1,3 @@
+date,month,day_of_year,lag_1,lag_7,mean_previous_7,observed_previous_7,temp_lag_1,active_hotspots
+2025-01-01,1,1,,,,0,,4
+2025-01-02,1,2,4,,4.0,1,7.6,

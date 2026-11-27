@@ -1,0 +1,44 @@
+{
+  "data": "provided_csv",
+  "config": {
+    "seed": 28,
+    "start": "2021-01-01",
+    "days": 1461,
+    "cluster_radius_km": 1.0,
+    "train_end": "2024-03-31",
+    "validation_end": "2024-06-30",
+    "ridge_alpha": [
+      0.1,
+      1.0,
+      10.0
+    ],
+    "neighbors": [
+      5,
+      15,
+      30
+    ]
+  },
+  "numpy_version": "2.3.5",
+  "features": [
+    "month",
+    "day_of_year",
+    "lag_1",
+    "lag_7",
+    "mean_previous_7",
+    "temp_lag_1",
+    "observed_previous_7"
+  ],
+  "split_sizes": {
+    "train": 386,
+    "validation": 89,
+    "test": 170
+  },
+  "features_sha256": "225bf0c83a99fbb916e450d9b3c4882cfaed391e173a85e3e5cb2ae8faf8c9cc",
+  "selected_model": "knn",
+  "input_rows": 732,
+  "excluded_rows": 87,
+  "next_day_forecast": {
+    "date": "2025-01-01",
+    "expected_hotspots": 7.466666666666667
+  }
+}

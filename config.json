@@ -1,0 +1,10 @@
+{
+  "seed": 28,
+  "start": "2021-01-01",
+  "days": 1461,
+  "cluster_radius_km": 1.0,
+  "train_end": "2022-12-31",
+  "validation_end": "2023-12-31",
+  "ridge_alpha": [0.1, 1.0, 10.0],
+  "neighbors": [5, 15, 30]
+}

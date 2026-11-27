@@ -1,0 +1,28 @@
+# Python environment and cache
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local credentials and editor settings
+.env
+.env.*
+.idea/
+.vscode/
+.codex/
+.agents/
+
+# Reports and local rendering artifacts
+*.docx
+*.pdf
+/.report_preview/
+/results/**/*.png
+
+# Raw downloads and local run logs
+/data/**/raw/
+/data/**/downloads.jsonl
+
+# Rebuildable duplicate outputs
+/results/pilot/
+/results/alternative-split/
+/results/observed/dashboard.html

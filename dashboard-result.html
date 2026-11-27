@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прогноз очагов лесных пожаров</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f1;color:#192c25;font:16px system-ui,sans-serif}
+header{background:#17342b;color:white;padding:36px max(5vw,24px)}
+h1{margin:0 0 8px;font-size:clamp(1.7rem,4vw,2.8rem)}
+h2{margin:0 0 14px;font-size:1.2rem}
+p{margin:7px 0;line-height:1.5}
+main{max-width:1230px;margin:auto;padding:24px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+section{background:#fff;border:1px solid #dce4dc;border-radius:14px;padding:20px;margin:0 0 16px}
+.value{font-size:1.9rem;font-weight:700;margin:3px 0}
+.muted{color:#4d6258;font-size:.9rem}
+label{display:grid;gap:5px;font-size:.9rem}
+.filters{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+input,select{font:inherit;color:inherit;border:1px solid #a5b7ae;border-radius:6px;padding:7px;background:white}
+.canvas{position:relative}
+canvas{display:block;width:100%;height:320px}
+.legend{display:flex;gap:16px;flex-wrap:wrap}
+.actual{color:#006b56}.forecast{color:#a44812}
+.table{overflow-x:auto}
+table{border-collapse:collapse;width:100%;text-align:right;font-variant-numeric:tabular-nums}
+th,td{padding:10px;border-bottom:1px solid #e0e7e0;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+.selected{background:#ebf4ec}
+</style>
+<header>
+  <h1>Прогноз очагов лесных пожаров</h1>
+  <p>Архив NOAA HMS и Open-Meteo · Суточные наблюдения в UTC</p>
+</header>
+<main>
+  <div class="cards">
+    <section><h2>Прогноз после архива</h2><p class="value" id="next"></p><p class="muted" id="next-meta"></p><p class="muted" id="verification" hidden></p></section>
+    <section><h2>Модель по валидации</h2><p class="value" id="winner"></p><p class="muted" id="winner-meta"></p></section>
+    <section><h2>Дни в эксперименте</h2><p class="value" id="days"></p><p class="muted" id="days-meta"></p></section>
+  </div>
+  <section>
+    <h2>Факт и прогноз на отложенном тесте</h2>
+    <div class="filters">
+      <label>С даты<input type="date" id="start"></label>
+      <label>По дату<input type="date" id="end"></label>
+      <label>Модель<select id="model"></select></label>
+    </div>
+    <div class="legend"><span class="actual">● Факт</span><span class="forecast">● Прогноз</span></div>
+    <div class="canvas"><canvas id="chart" aria-label="Число очагов по дням" role="img"></canvas></div>
+    <p id="detail" class="muted" aria-live="polite"></p>
+    <p class="muted">Разрывы линий обозначают даты, исключённые из оценки. Координаты детекций сгруппированы в оценочные очаги.</p>
+  </section>
+  <section>
+    <h2>Сравнение моделей</h2>
+    <div class="table"><table>
+      <thead><tr><th scope="col">Модель</th><th scope="col">MAE валидации</th><th scope="col">MAE теста</th><th scope="col">RMSE теста</th><th scope="col">Выигрыш MAE</th></tr></thead>
+      <tbody id="metrics"></tbody>
+    </table></div>
+    <p class="muted">Ошибки и выигрыш относительно прогноза «как вчера» выражены в очагах за сутки.</p>
+  </section>
+  <section>
+    <h2 id="errors-title">Ошибки по месяцам</h2>
+    <div class="table"><table>
+      <thead><tr><th>Месяц</th><th>Дней</th><th>MAE</th><th>RMSE</th></tr></thead>
+      <tbody id="monthly"></tbody>
+    </table></div>
+    <h3>Три крупнейших промаха</h3>
+    <div class="table"><table>
+      <thead><tr><th>Дата</th><th>Факт</th><th>Прогноз</th><th>Абсолютная ошибка</th></tr></thead>
+      <tbody id="largest"></tbody>
+    </table></div>
+  </section>
+  <section>
+    <h2>Журнал экспериментов</h2>
+    <p class="muted" id="experiment-count"></p>
+    <div class="table"><table>
+      <thead><tr><th>ID</th><th>Конец обучения</th><th>Конец валидации</th><th>Модель</th><th>Параметр</th><th>MAE валидации</th><th>MAE теста</th><th>RMSE теста</th></tr></thead>
+      <tbody id="experiments"></tbody>
+    </table></div>
+    <label>Конфигурации запуска<select id="experiment-select"></select></label>
+    <div class="table"><table>
+      <thead><tr><th>Модель</th><th>Параметр</th><th>MAE валидации</th><th>RMSE валидации</th></tr></thead>
+      <tbody id="trials"></tbody>
+    </table></div>
+  </section>
+  <section id="diagnostics" hidden>
+    <h2>Интерпретация и мониторинг</h2>
+    <p id="local-note"></p>
+    <div class="table"><table>
+      <thead><tr><th>Признак</th><th>Вклад в прогноз</th><th>Δ MAE при перемешивании</th><th>Δ MAE при исключении</th><th>Сдвиг среднего, σ</th><th>Δ пропусков, п.п.</th></tr></thead>
+      <tbody id="importance"></tbody>
+    </table></div>
+    <details><summary>Исторические соседи прогноза kNN</summary>
+      <table><thead><tr><th>Дата</th><th>Очагов</th><th>Расстояние</th></tr></thead><tbody id="neighbors"></tbody></table>
+    </details>
+    <h3>Ошибки за каждые 30 оценённых суток</h3>
+    <p id="review" class="muted"></p>
+    <p class="muted">В сигнале участвуют полные блоки. Значок ⚑ отмечает сдвиг среднего на одно стандартное отклонение или изменение доли пропусков на 10 п.п.</p>
+    <div class="table"><table>
+      <thead><tr><th>Период</th><th>MAE модели</th><th>MAE «как вчера»</th></tr></thead>
+      <tbody id="monitoring"></tbody>
+    </table></div>
+  </section>
+</main>
+<script type="application/json" id="data">{"manifest": {"data": "provided_csv", "config": {"seed": 28, "start": "2021-01-01", "days": 1461, "cluster_radius_km": 1.0, "train_end": "2023-12-31", "validation_end": "2024-06-30", "ridge_alpha": [0.1, 1.0, 10.0], "neighbors": [5, 15, 30]}, "numpy_version": "2.3.5", "features": ["month", "day_of_year", "lag_1", "lag_7", "mean_previous_7", "temp_lag_1", "observed_previous_7"], "split_sizes": {"train": 326, "validation": 149, "test": 170}, "features_sha256": "225bf0c83a99fbb916e450d9b3c4882cfaed391e173a85e3e5cb2ae8faf8c9cc", "selected_model": "knn", "input_rows": 732, "excluded_rows": 87, "next_day_forecast": {"date": "2025-01-01", "expected_hotspots": 9.033333333333333}}, "comparison": [{"model": "naive", "parameter": "", "validation_mae": "10.577181208053691", "mae": "11.923529411764706", "rmse": "21.65165392405529", "mae_gain_vs_naive": "0.0"}, {"model": "ridge", "parameter": "10.0", "validation_mae": "9.528617147632714", "mae": "11.39863292706261", "rmse": "18.452593182593336", "mae_gain_vs_naive": "0.5248964847020954"}, {"model": "knn", "parameter": "30", "validation_mae": "9.252125279642058", "mae": "11.49313725490196", "rmse": "18.439392508388973", "mae_gain_vs_naive": "0.43039215686274623"}], "predictions": [{"date": "2024-07-01", "active_hotspots": "2", "naive": "1.0", "ridge": "9.138576805640149", "knn": "7.8"}, {"date": "2024-07-02", "active_hotspots": "9", "naive": "2.0", "ridge": "8.953273640294412", "knn": "6.866666666666666"}, {"date": "2024-07-03", "active_hotspots": "7", "naive": "9.0", "ridge": "11.69575352540749", "knn": "8.933333333333334"}, {"date": "2024-07-04", "active_hotspots": "4", "naive": "7.0", "ridge": "9.605543651766702", "knn": "8.433333333333334"}, {"date": "2024-07-05", "active_hotspots": "9", "naive": "4.0", "ridge": "8.2968863649895", "knn": "8.4"}, {"date": "2024-07-06", "active_hotspots": "8", "naive": "9.0", "ridge": "9.691338671250744", "knn": "7.866666666666666"}, {"date": "2024-07-07", "active_hotspots": "4", "naive": "8.0", "ridge": "8.43990218888042", "knn": "7.133333333333334"}, {"date": "2024-07-08", "active_hotspots": "9", "naive": "4.0", "ridge": "7.00767168081382", "knn": "7.0"}, {"date": "2024-07-09", "active_hotspots": "8", "naive": "9.0", "ridge": "9.631657003346698", "knn": "7.866666666666666"}, {"date": "2024-07-10", "active_hotspots": "9", "naive": "8.0", "ridge": "9.752624517335558", "knn": "7.2"}, {"date": "2024-07-11", "active_hotspots": "8", "naive": "9.0", "ridge": "9.925728284531065", "knn": "7.533333333333333"}, {"date": "2024-07-12", "active_hotspots": "15", "naive": "8.0", "ridge": "9.55378777265938", "knn": "7.833333333333333"}, {"date": "2024-07-13", "active_hotspots": "13", "naive": "15.0", "ridge": "12.605619436131395", "knn": "9.066666666666666"}, {"date": "2024-07-14", "active_hotspots": "10", "naive": "13.0", "ridge": "11.76335297389042", "knn": "7.0"}, {"date": "2024-07-15", "active_hotspots": "27", "naive": "10.0", "ridge": "11.31355996254744", "knn": "7.8"}, {"date": "2024-07-16", "active_hotspots": "26", "naive": "27.0", "ridge": "19.63272021031849", "knn": "10.833333333333334"}, {"date": "2024-07-17", "active_hotspots": "16", "naive": "26.0", "ridge": "19.81122661823842", "knn": "11.166666666666666"}, {"date": "2024-07-18", "active_hotspots": "15", "naive": "16.0", "ridge": "16.732278699309333", "knn": "9.733333333333333"}, {"date": "2024-07-19", "active_hotspots": "20", "naive": "15.0", "ridge": "16.135090582255366", "knn": "11.1"}, {"date": "2024-07-20", "active_hotspots": "22", "naive": "20.0", "ridge": "17.502212947150543", "knn": "10.733333333333333"}, {"date": "2024-07-21", "active_hotspots": "7", "naive": "22.0", "ridge": "18.360213693457748", "knn": "11.5"}, {"date": "2024-07-22", "active_hotspots": "9", "naive": "7.0", "ridge": "13.081429605632392", "knn": "10.866666666666667"}, {"date": "2024-07-23", "active_hotspots": "17", "naive": "9.0", "ridge": "13.289938701067035", "knn": "10.733333333333333"}, {"date": "2024-07-24", "active_hotspots": "21", "naive": "17.0", "ridge": "15.445411918954417", "knn": "10.366666666666667"}, {"date": "2024-07-25", "active_hotspots": "27", "naive": "21.0", "ridge": "16.91657228390435", "knn": "13.066666666666666"}, {"date": "2024-07-26", "active_hotspots": "20", "naive": "27.0", "ridge": "20.533007148275647", "knn": "14.1"}, {"date": "2024-07-27", "active_hotspots": "31", "naive": "20.0", "ridge": "18.166804389970892", "knn": "11.266666666666667"}, {"date": "2024-07-28", "active_hotspots": "37", "naive": "31.0", "ridge": "23.584776348648763", "knn": "16.733333333333334"}, {"date": "2024-07-29", "active_hotspots": "40", "naive": "37.0", "ridge": "27.62035596645009", "knn": "23.933333333333334"}, {"date": "2024-07-30", "active_hotspots": "19", "naive": "40.0", "ridge": "29.69621193593857", "knn": "34.333333333333336"}, {"date": "2024-07-31", "active_hotspots": "21", "naive": "19.0", "ridge": "21.16059676582229", "knn": "17.566666666666666"}, {"date": "2024-08-01", "active_hotspots": "14", "naive": "21.0", "ridge": "21.96870408600971", "knn": "21.066666666666666"}, {"date": "2024-08-02", "active_hotspots": "8", "naive": "14.0", "ridge": "17.914103214300518", "knn": "12.433333333333334"}, {"date": "2024-08-05", "active_hotspots": "21", "naive": "7.0", "ridge": "12.07373343257537", "knn": "12.266666666666667"}, {"date": "2024-08-06", "active_hotspots": "8", "naive": "21.0", "ridge": "16.552931787657542", "knn": "11.9"}, {"date": "2024-08-07", "active_hotspots": "18", "naive": "8.0", "ridge": "11.122951249953257", "knn": "10.8"}, {"date": "2024-08-08", "active_hotspots": "16", "naive": "18.0", "ridge": "14.686778563838438", "knn": "10.3"}, {"date": "2024-08-09", "active_hotspots": "19", "naive": "16.0", "ridge": "13.631687936058714", "knn": "10.233333333333333"}, {"date": "2024-08-10", "active_hotspots": "19", "naive": "19.0", "ridge": "15.765140339531397", "knn": "10.633333333333333"}, {"date": "2024-08-11", "active_hotspots": "10", "naive": "19.0", "ridge": "17.43667922383065", "knn": "10.466666666666667"}, {"date": "2024-08-12", "active_hotspots": "17", "naive": "10.0", "ridge": "14.586113080857235", "knn": "10.6"}, {"date": "2024-08-13", "active_hotspots": "33", "naive": "17.0", "ridge": "17.378524597503784", "knn": "10.066666666666666"}, {"date": "2024-08-14", "active_hotspots": "20", "naive": "33.0", "ridge": "25.288876118974827", "knn": "24.0"}, {"date": "2024-08-15", "active_hotspots": "14", "naive": "20.0", "ridge": "19.76304458952273", "knn": "13.766666666666667"}, {"date": "2024-08-16", "active_hotspots": "18", "naive": "14.0", "ridge": "17.329353711153395", "knn": "12.866666666666667"}, {"date": "2024-08-17", "active_hotspots": "10", "naive": "18.0", "ridge": "18.943428260496027", "knn": "15.033333333333333"}, {"date": "2024-08-18", "active_hotspots": "2", "naive": "10.0", "ridge": "15.282193076970932", "knn": "9.366666666666667"}, {"date": "2024-08-19", "active_hotspots": "16", "naive": "2.0", "ridge": "12.963411144196005", "knn": "11.466666666666667"}, {"date": "2024-08-20", "active_hotspots": "30", "naive": "16.0", "ridge": "18.995099292352194", "knn": "17.133333333333333"}, {"date": "2024-08-21", "active_hotspots": "15", "naive": "30.0", "ridge": "23.803231212723077", "knn": "21.8"}, {"date": "2024-08-22", "active_hotspots": "6", "naive": "15.0", "ridge": "17.131296561618697", "knn": "10.666666666666666"}, {"date": "2024-08-23", "active_hotspots": "5", "naive": "6.0", "ridge": "13.666345732132243", "knn": "10.3"}, {"date": "2024-08-24", "active_hotspots": "4", "naive": "5.0", "ridge": "13.49294319222177", "knn": "13.033333333333333"}, {"date": "2024-08-25", "active_hotspots": "4", "naive": "4.0", "ridge": "13.322104530063989", "knn": "13.0"}, {"date": "2024-08-26", "active_hotspots": "6", "naive": "4.0", "ridge": "13.637439354525899", "knn": "15.033333333333333"}, {"date": "2024-08-27", "active_hotspots": "11", "naive": "6.0", "ridge": "13.905837237868381", "knn": "14.2"}, {"date": "2024-08-28", "active_hotspots": "5", "naive": "11.0", "ridge": "14.172164875100815", "knn": "9.266666666666667"}, {"date": "2024-08-29", "active_hotspots": "4", "naive": "5.0", "ridge": "10.596273562714272", "knn": "9.7"}, {"date": "2024-08-30", "active_hotspots": "9", "naive": "4.0", "ridge": "9.925035503028683", "knn": "9.466666666666667"}, {"date": "2024-08-31", "active_hotspots": "5", "naive": "9.0", "ridge": "11.921410425915983", "knn": "9.7"}, {"date": "2024-09-01", "active_hotspots": "4", "naive": "5.0", "ridge": "10.5831930442038", "knn": "9.466666666666667"}, {"date": "2024-09-02", "active_hotspots": "14", "naive": "4.0", "ridge": "10.340897799287124", "knn": "9.366666666666667"}, {"date": "2024-09-03", "active_hotspots": "11", "naive": "14.0", "ridge": "15.459682208390397", "knn": "11.466666666666667"}, {"date": "2024-09-04", "active_hotspots": "13", "naive": "11.0", "ridge": "13.970782472924732", "knn": "9.6"}, {"date": "2024-09-05", "active_hotspots": "9", "naive": "13.0", "ridge": "14.249377921912805", "knn": "10.666666666666666"}, {"date": "2024-09-06", "active_hotspots": "6", "naive": "9.0", "ridge": "12.685816784239492", "knn": "10.3"}, {"date": "2024-09-07", "active_hotspots": "6", "naive": "6.0", "ridge": "11.201037695137686", "knn": "8.933333333333334"}, {"date": "2024-09-08", "active_hotspots": "7", "naive": "6.0", "ridge": "11.284482575731005", "knn": "8.933333333333334"}, {"date": "2024-09-09", "active_hotspots": "14", "naive": "7.0", "ridge": "12.834961037505416", "knn": "10.333333333333334"}, {"date": "2024-09-10", "active_hotspots": "5", "naive": "14.0", "ridge": "15.565871090017612", "knn": "10.933333333333334"}, {"date": "2024-09-11", "active_hotspots": "8", "naive": "5.0", "ridge": "11.81499176095035", "knn": "9.8"}, {"date": "2024-09-12", "active_hotspots": "12", "naive": "8.0", "ridge": "13.511465506141803", "knn": "11.566666666666666"}, {"date": "2024-09-13", "active_hotspots": "9", "naive": "12.0", "ridge": "15.564494915368147", "knn": "13.466666666666667"}, {"date": "2024-09-14", "active_hotspots": "9", "naive": "9.0", "ridge": "13.953412821369604", "knn": "11.8"}, {"date": "2024-09-15", "active_hotspots": "4", "naive": "9.0", "ridge": "14.128310930581204", "knn": "11.8"}, {"date": "2024-09-16", "active_hotspots": "7", "naive": "4.0", "ridge": "12.572278476389265", "knn": "12.133333333333333"}, {"date": "2024-09-17", "active_hotspots": "11", "naive": "7.0", "ridge": "14.636164090095239", "knn": "14.733333333333333"}, {"date": "2024-09-18", "active_hotspots": "13", "naive": "11.0", "ridge": "16.392446107075266", "knn": "15.1"}, {"date": "2024-09-19", "active_hotspots": "20", "naive": "13.0", "ridge": "17.138997997779718", "knn": "15.0"}, {"date": "2024-09-20", "active_hotspots": "14", "naive": "20.0", "ridge": "19.680460404039362", "knn": "17.366666666666667"}, {"date": "2024-09-21", "active_hotspots": "14", "naive": "14.0", "ridge": "16.935124779824577", "knn": "13.5"}, {"date": "2024-09-22", "active_hotspots": "6", "naive": "14.0", "ridge": "16.571401971051593", "knn": "12.166666666666666"}, {"date": "2024-09-23", "active_hotspots": "10", "naive": "6.0", "ridge": "13.526208373446106", "knn": "12.2"}, {"date": "2024-09-24", "active_hotspots": "15", "naive": "10.0", "ridge": "15.123686484352797", "knn": "13.966666666666667"}, {"date": "2024-09-25", "active_hotspots": "21", "naive": "15.0", "ridge": "17.359456444961054", "knn": "15.1"}, {"date": "2024-09-26", "active_hotspots": "33", "naive": "21.0", "ridge": "20.822893412274574", "knn": "21.033333333333335"}, {"date": "2024-09-27", "active_hotspots": "10", "naive": "33.0", "ridge": "26.175077354599587", "knn": "27.366666666666667"}, {"date": "2024-09-28", "active_hotspots": "5", "naive": "10.0", "ridge": "16.426036848621095", "knn": "13.066666666666666"}, {"date": "2024-09-29", "active_hotspots": "5", "naive": "5.0", "ridge": "13.7777081475752", "knn": "12.933333333333334"}, {"date": "2024-09-30", "active_hotspots": "6", "naive": "5.0", "ridge": "14.012408636084343", "knn": "12.7"}, {"date": "2024-10-01", "active_hotspots": "8", "naive": "6.0", "ridge": "14.144795711479023", "knn": "14.2"}, {"date": "2024-10-02", "active_hotspots": "10", "naive": "8.0", "ridge": "14.77817017962387", "knn": "14.766666666666667"}, {"date": "2024-10-03", "active_hotspots": "12", "naive": "10.0", "ridge": "15.735679926746283", "knn": "15.733333333333333"}, {"date": "2024-10-04", "active_hotspots": "19", "naive": "12.0", "ridge": "15.280042464730275", "knn": "15.066666666666666"}, {"date": "2024-10-05", "active_hotspots": "13", "naive": "19.0", "ridge": "18.575475202022492", "knn": "17.8"}, {"date": "2024-10-06", "active_hotspots": "18", "naive": "13.0", "ridge": "16.25161948415449", "knn": "15.5"}, {"date": "2024-10-07", "active_hotspots": "15", "naive": "18.0", "ridge": "18.491638685167135", "knn": "17.466666666666665"}, {"date": "2024-10-08", "active_hotspots": "34", "naive": "15.0", "ridge": "17.4757946836781", "knn": "19.2"}, {"date": "2024-10-09", "active_hotspots": "25", "naive": "34.0", "ridge": "26.261929771191177", "knn": "30.233333333333334"}, {"date": "2024-10-10", "active_hotspots": "30", "naive": "25.0", "ridge": "23.665883725498876", "knn": "24.4"}, {"date": "2024-10-11", "active_hotspots": "29", "naive": "30.0", "ridge": "27.02065854730724", "knn": "31.033333333333335"}, {"date": "2024-10-12", "active_hotspots": "3", "naive": "29.0", "ridge": "27.046152317109367", "knn": "30.433333333333334"}, {"date": "2024-10-13", "active_hotspots": "17", "naive": "3.0", "ridge": "16.79286075996722", "knn": "22.333333333333332"}, {"date": "2024-10-14", "active_hotspots": "21", "naive": "17.0", "ridge": "22.546960813190807", "knn": "27.233333333333334"}, {"date": "2024-10-15", "active_hotspots": "39", "naive": "21.0", "ridge": "24.740441678727485", "knn": "28.766666666666666"}, {"date": "2024-10-16", "active_hotspots": "11", "naive": "39.0", "ridge": "31.94214498534061", "knn": "30.066666666666666"}, {"date": "2024-10-17", "active_hotspots": "7", "naive": "11.0", "ridge": "20.244346014893285", "knn": "23.733333333333334"}, {"date": "2024-10-18", "active_hotspots": "9", "naive": "7.0", "ridge": "18.51593149623512", "knn": "22.833333333333332"}, {"date": "2024-10-19", "active_hotspots": "7", "naive": "9.0", "ridge": "18.152582573633232", "knn": "20.833333333333332"}, {"date": "2024-10-20", "active_hotspots": "25", "naive": "7.0", "ridge": "17.018482490875396", "knn": "21.533333333333335"}, {"date": "2024-10-21", "active_hotspots": "38", "naive": "25.0", "ridge": "25.113785996220688", "knn": "28.5"}, {"date": "2024-10-22", "active_hotspots": "39", "naive": "38.0", "ridge": "32.09591434997888", "knn": "32.233333333333334"}, {"date": "2024-10-23", "active_hotspots": "35", "naive": "39.0", "ridge": "31.647284375219733", "knn": "32.6"}, {"date": "2024-10-24", "active_hotspots": "37", "naive": "35.0", "ridge": "30.530326526383057", "knn": "33.166666666666664"}, {"date": "2024-10-25", "active_hotspots": "34", "naive": "37.0", "ridge": "32.46002028772493", "knn": "31.3"}, {"date": "2024-10-26", "active_hotspots": "43", "naive": "34.0", "ridge": "32.10935739719828", "knn": "35.2"}, {"date": "2024-10-27", "active_hotspots": "19", "naive": "43.0", "ridge": "37.6266931953562", "knn": "35.93333333333333"}, {"date": "2024-10-28", "active_hotspots": "28", "naive": "19.0", "ridge": "27.378140655519875", "knn": "28.3"}, {"date": "2024-10-29", "active_hotspots": "26", "naive": "28.0", "ridge": "32.100377127744395", "knn": "33.63333333333333"}, {"date": "2024-10-30", "active_hotspots": "41", "naive": "26.0", "ridge": "30.97363880373837", "knn": "33.96666666666667"}, {"date": "2024-10-31", "active_hotspots": "30", "naive": "41.0", "ridge": "37.903066392791814", "knn": "39.46666666666667"}, {"date": "2024-11-01", "active_hotspots": "12", "naive": "30.0", "ridge": "32.96052514609225", "knn": "37.03333333333333"}, {"date": "2024-11-02", "active_hotspots": "2", "naive": "12.0", "ridge": "25.685280990558166", "knn": "26.166666666666668"}, {"date": "2024-11-03", "active_hotspots": "7", "naive": "2.0", "ridge": "18.998239764726414", "knn": "24.5"}, {"date": "2024-11-04", "active_hotspots": "29", "naive": "7.0", "ridge": "21.107477995601997", "knn": "25.966666666666665"}, {"date": "2024-11-05", "active_hotspots": "14", "naive": "29.0", "ridge": "29.45573099646369", "knn": "31.366666666666667"}, {"date": "2024-11-06", "active_hotspots": "9", "naive": "14.0", "ridge": "23.21010463370017", "knn": "26.4"}, {"date": "2024-11-07", "active_hotspots": "73", "naive": "9.0", "ridge": "20.100203622668225", "knn": "23.433333333333334"}, {"date": "2024-11-08", "active_hotspots": "112", "naive": "73.0", "ridge": "47.1583680302057", "knn": "43.6"}, {"date": "2024-11-09", "active_hotspots": "44", "naive": "112.0", "ridge": "66.24527878622288", "knn": "52.0"}, {"date": "2024-11-10", "active_hotspots": "39", "naive": "44.0", "ridge": "40.31716858802665", "knn": "44.9"}, {"date": "2024-11-11", "active_hotspots": "9", "naive": "39.0", "ridge": "39.846241401407624", "knn": "38.96666666666667"}, {"date": "2024-11-12", "active_hotspots": "54", "naive": "9.0", "ridge": "26.148688179114554", "knn": "33.3"}, {"date": "2024-11-13", "active_hotspots": "13", "naive": "54.0", "ridge": "46.67725670838958", "knn": "50.1"}, {"date": "2024-11-14", "active_hotspots": "34", "naive": "13.0", "ridge": "32.340282167852465", "knn": "29.7"}, {"date": "2024-11-15", "active_hotspots": "69", "naive": "34.0", "ridge": "40.974937805473125", "knn": "36.7"}, {"date": "2024-11-16", "active_hotspots": "50", "naive": "69.0", "ridge": "51.72438477221428", "knn": "54.43333333333333"}, {"date": "2024-11-17", "active_hotspots": "14", "naive": "50.0", "ridge": "44.06471907399468", "knn": "42.2"}, {"date": "2024-11-18", "active_hotspots": "89", "naive": "14.0", "ridge": "27.357956358799342", "knn": "31.133333333333333"}, {"date": "2024-11-19", "active_hotspots": "24", "naive": "89.0", "ridge": "62.53794337681076", "knn": "51.13333333333333"}, {"date": "2024-11-20", "active_hotspots": "5", "naive": "24.0", "ridge": "34.089287122847644", "knn": "35.233333333333334"}, {"date": "2024-11-24", "active_hotspots": "4", "naive": "1.0", "ridge": "16.28686037335734", "knn": "22.833333333333332"}, {"date": "2024-11-25", "active_hotspots": "1", "naive": "4.0", "ridge": "20.76193090853858", "knn": "24.766666666666666"}, {"date": "2024-11-26", "active_hotspots": "7", "naive": "1.0", "ridge": "12.498175173298755", "knn": "17.766666666666666"}, {"date": "2024-11-27", "active_hotspots": "21", "naive": "7.0", "ridge": "13.412551101466018", "knn": "20.2"}, {"date": "2024-11-28", "active_hotspots": "5", "naive": "21.0", "ridge": "20.957888958306555", "knn": "21.5"}, {"date": "2024-11-29", "active_hotspots": "8", "naive": "5.0", "ridge": "16.24039901263549", "knn": "22.766666666666666"}, {"date": "2024-11-30", "active_hotspots": "7", "naive": "8.0", "ridge": "19.094414825724243", "knn": "25.533333333333335"}, {"date": "2024-12-01", "active_hotspots": "5", "naive": "7.0", "ridge": "19.306974923415385", "knn": "25.533333333333335"}, {"date": "2024-12-02", "active_hotspots": "18", "naive": "5.0", "ridge": "18.29841318343381", "knn": "25.533333333333335"}, {"date": "2024-12-03", "active_hotspots": "34", "naive": "18.0", "ridge": "23.923955594963175", "knn": "26.866666666666667"}, {"date": "2024-12-04", "active_hotspots": "37", "naive": "34.0", "ridge": "31.777790072704693", "knn": "29.966666666666665"}, {"date": "2024-12-05", "active_hotspots": "93", "naive": "37.0", "ridge": "32.87350536769727", "knn": "32.8"}, {"date": "2024-12-06", "active_hotspots": "37", "naive": "93.0", "ridge": "58.530786634079206", "knn": "51.9"}, {"date": "2024-12-07", "active_hotspots": "46", "naive": "37.0", "ridge": "36.199499969665666", "knn": "44.9"}, {"date": "2024-12-08", "active_hotspots": "21", "naive": "46.0", "ridge": "41.79755447463682", "knn": "44.9"}, {"date": "2024-12-09", "active_hotspots": "48", "naive": "21.0", "ridge": "32.078869212401834", "knn": "35.266666666666666"}, {"date": "2024-12-10", "active_hotspots": "129", "naive": "48.0", "ridge": "44.844023313799184", "knn": "48.63333333333333"}, {"date": "2024-12-11", "active_hotspots": "157", "naive": "129.0", "ridge": "81.82648774132454", "knn": "53.06666666666667"}, {"date": "2024-12-12", "active_hotspots": "7", "naive": "157.0", "ridge": "99.74695353808417", "knn": "60.166666666666664"}, {"date": "2024-12-13", "active_hotspots": "5", "naive": "7.0", "ridge": "33.05523936555101", "knn": "34.86666666666667"}, {"date": "2024-12-17", "active_hotspots": "12", "naive": "7.0", "ridge": "32.39283816781102", "knn": "34.13333333333333"}, {"date": "2024-12-18", "active_hotspots": "48", "naive": "12.0", "ridge": "29.881844691102565", "knn": "34.86666666666667"}, {"date": "2024-12-19", "active_hotspots": "19", "naive": "48.0", "ridge": "33.801141412474536", "knn": "30.1"}, {"date": "2024-12-20", "active_hotspots": "8", "naive": "19.0", "ridge": "22.45143738137451", "knn": "23.6"}, {"date": "2024-12-21", "active_hotspots": "7", "naive": "8.0", "ridge": "18.68245258984277", "knn": "24.166666666666668"}, {"date": "2024-12-22", "active_hotspots": "1", "naive": "7.0", "ridge": "19.6320572964605", "knn": "24.166666666666668"}, {"date": "2024-12-23", "active_hotspots": "3", "naive": "1.0", "ridge": "17.93259530782773", "knn": "24.633333333333333"}, {"date": "2024-12-30", "active_hotspots": "6", "naive": "1.0", "ridge": "6.671419641093127", "knn": "9.566666666666666"}, {"date": "2024-12-31", "active_hotspots": "9", "naive": "6.0", "ridge": "10.819928341941978", "knn": "10.366666666666667"}], "coverage": "4", "verified": 4, "monthly": [{"month": "2024-07", "days": 31, "mae": 7.072043010752688, "rmse": 9.369134485297147}, {"month": "2024-08", "days": 29, "mae": 6.389655172413794, "rmse": 7.636203847161382}, {"month": "2024-09", "days": 30, "mae": 4.6288888888888895, "rmse": 5.817152160573012}, {"month": "2024-10", "days": 31, "mae": 7.95483870967742, "rmse": 9.96697773456379}, {"month": "2024-11", "days": 27, "mae": 22.687654320987658, "rmse": 27.764238922811533}, {"month": "2024-12", "days": 22, "mae": 25.05757575757576, "rmse": 35.980991053217494}], "largest": [{"date": "2024-12-11", "actual": 157, "forecast": 53.06666666666667, "error": 103.93333333333334}, {"date": "2024-12-10", "actual": 129, "forecast": 48.63333333333333, "error": 80.36666666666667}, {"date": "2024-11-08", "actual": 112, "forecast": 43.6, "error": 68.4}], "experiments": [{"id": "91e69ec5818a8d2d", "model": "knn", "config": {"seed": 28, "start": "2021-01-01", "days": 1461, "cluster_radius_km": 1.0, "train_end": "2023-12-31", "validation_end": "2024-06-30", "ridge_alpha": [0.1, 1.0, 10.0], "neighbors": [5, 15, 30]}, "sizes": {"train": 326, "validation": 149, "test": 170}, "result": {"model": "knn", "parameter": "30", "validation_mae": "9.252125279642058", "mae": "11.49313725490196", "rmse": "18.439392508388973", "mae_gain_vs_naive": "0.43039215686274623"}, "trials": [{"model": "naive", "parameter": "", "mae": "10.577181208053691", "rmse": "15.668118358179008"}, {"model": "ridge", "parameter": "0.1", "mae": "9.539862039112082", "rmse": "13.807748931473387"}, {"model": "ridge", "parameter": "1.0", "mae": "9.534199951308963", "rmse": "13.79218193404914"}, {"model": "ridge", "parameter": "10.0", "mae": "9.528617147632714", "rmse": "13.761310739571842"}, {"model": "knn", "parameter": "5", "mae": "9.452348993288592", "rmse": "13.577814514120664"}, {"model": "knn", "parameter": "15", "mae": "9.271140939597316", "rmse": "13.424261540658613"}, {"model": "knn", "parameter": "30", "mae": "9.252125279642058", "rmse": "13.450506672758278"}]}, {"id": "b4a9bf9853dced04", "model": "knn", "config": {"seed": 28, "start": "2021-01-01", "days": 1461, "cluster_radius_km": 1.0, "train_end": "2024-03-31", "validation_end": "2024-06-30", "ridge_alpha": [0.1, 1.0, 10.0], "neighbors": [5, 15, 30]}, "sizes": {"train": 386, "validation": 89, "test": 170}, "result": {"model": "knn", "parameter": "15", "validation_mae": "7.75131086142322", "mae": "11.93921568627451", "rmse": "18.41605508699733", "mae_gain_vs_naive": "-0.015686274509803866"}, "trials": [{"model": "naive", "parameter": "", "mae": "8.92134831460674", "rmse": "13.479072418324154"}, {"model": "ridge", "parameter": "0.1", "mae": "7.9799728207069585", "rmse": "11.651060326848372"}, {"model": "ridge", "parameter": "1.0", "mae": "7.983141218406138", "rmse": "11.643489911943126"}, {"model": "ridge", "parameter": "10.0", "mae": "7.99947125649628", "rmse": "11.634996354455366"}, {"model": "knn", "parameter": "5", "mae": "8.026966292134832", "rmse": "11.16877670265226"}, {"model": "knn", "parameter": "15", "mae": "7.75131086142322", "rmse": "10.923015136646372"}, {"model": "knn", "parameter": "30", "mae": "7.894756554307116", "rmse": "11.05631312531866"}]}], "diagnostics": {"model": "knn", "importance": [{"feature": "month", "permutation": 0.14262254901960914, "ablation": -0.3570588235294103}, {"feature": "day_of_year", "permutation": 0.0387990196078436, "ablation": -0.40137254901960695}, {"feature": "lag_1", "permutation": 1.870808823529412, "ablation": 1.2903921568627457}, {"feature": "lag_7", "permutation": 0.3755637254901958, "ablation": 0.2696078431372566}, {"feature": "mean_previous_7", "permutation": 0.9096078431372567, "ablation": 0.3503921568627444}, {"feature": "temp_lag_1", "permutation": 0.3894607843137259, "ablation": -0.21294117647058997}, {"feature": "observed_previous_7", "permutation": 0.28500000000000036, "ablation": 0.2592156862745103}], "local": {"baseline": 12.8, "prediction": 9.033333333333333, "contributions": [{"feature": "month", "contribution": 0.8411111111111111}, {"feature": "day_of_year", "contribution": 1.7533333333333336}, {"feature": "lag_1", "contribution": -0.506666666666667}, {"feature": "lag_7", "contribution": 0.0}, {"feature": "mean_previous_7", "contribution": -0.023333333333333484}, {"feature": "temp_lag_1", "contribution": 0.06499999999999982}, {"feature": "observed_previous_7", "contribution": -5.896111111111112}], "neighbors": [{"date": "2023-01-18", "actual": 1, "distance": 0.3973544365698923}, {"date": "2024-02-11", "actual": 5, "distance": 0.5336200706126377}, {"date": "2024-02-09", "actual": 6, "distance": 0.6893627689432401}, {"date": "2024-02-22", "actual": 6, "distance": 0.7154603203576309}, {"date": "2024-02-10", "actual": 7, "distance": 0.8065989007411222}, {"date": "2023-03-17", "actual": 13, "distance": 1.0409232111527829}, {"date": "2023-03-18", "actual": 2, "distance": 1.0718655114213245}, {"date": "2024-03-07", "actual": 37, "distance": 1.2165524698434553}, {"date": "2023-01-22", "actual": 2, "distance": 1.4163006313278903}, {"date": "2024-01-19", "actual": 6, "distance": 1.4191076773264337}, {"date": "2024-02-12", "actual": 8, "distance": 1.4509001930022358}, {"date": "2024-01-24", "actual": 1, "distance": 1.4716650044263144}, {"date": "2024-01-18", "actual": 3, "distance": 1.4732699678648855}, {"date": "2024-01-28", "actual": 6, "distance": 1.4846513064444287}, {"date": "2024-01-17", "actual": 9, "distance": 1.4923358561171034}, {"date": "2023-01-14", "actual": 1, "distance": 1.4969046624420528}, {"date": "2023-01-20", "actual": 5, "distance": 1.4976958003833847}, {"date": "2023-01-21", "actual": 3, "distance": 1.5058584542160223}, {"date": "2024-01-16", "actual": 3, "distance": 1.518776497370785}, {"date": "2023-01-19", "actual": 8, "distance": 1.5454111380460294}, {"date": "2024-02-21", "actual": 5, "distance": 1.5459623053006526}, {"date": "2024-01-25", "actual": 23, "distance": 1.553455725960142}, {"date": "2024-01-23", "actual": 16, "distance": 1.5889375484271782}, {"date": "2024-02-24", "actual": 6, "distance": 1.6062110429373209}, {"date": "2024-02-23", "actual": 20, "distance": 1.6125478828466442}, {"date": "2023-03-03", "actual": 10, "distance": 1.637109890888306}, {"date": "2023-03-02", "actual": 16, "distance": 1.6419675374078206}, {"date": "2024-02-02", "actual": 10, "distance": 1.6635283432814918}, {"date": "2024-03-08", "actual": 31, "distance": 1.6713575174043065}, {"date": "2023-02-28", "actual": 2, "distance": 1.6851536206129796}], "date": "2025-01-01"}, "drift": [{"feature": "month", "standardized_mean_shift": 1.0590856797834711, "missing_rate_change": 0.0, "flag": true}, {"feature": "day_of_year", "standardized_mean_shift": 1.0643885134741609, "missing_rate_change": 0.0, "flag": true}, {"feature": "lag_1", "standardized_mean_shift": 0.06054032032359724, "missing_rate_change": 0.0, "flag": false}, {"feature": "lag_7", "standardized_mean_shift": 0.1366043050122272, "missing_rate_change": -0.023653250773993807, "flag": false}, {"feature": "mean_previous_7", "standardized_mean_shift": 0.13528320783596176, "missing_rate_change": 0.0, "flag": false}, {"feature": "temp_lag_1", "standardized_mean_shift": 0.47457600000919015, "missing_rate_change": 0.0, "flag": false}, {"feature": "observed_previous_7", "standardized_mean_shift": 0.15013816659799023, "missing_rate_change": 0.0, "flag": false}], "windows": [{"start": "2024-07-01", "end": "2024-07-30", "mae": 7.1933333333333325, "naive_mae": 5.4}, {"start": "2024-07-31", "end": "2024-08-31", "mae": 6.29111111111111, "naive_mae": 6.833333333333333}, {"start": "2024-09-01", "end": "2024-09-30", "mae": 4.6288888888888895, "naive_mae": 4.7}, {"start": "2024-10-01", "end": "2024-10-30", "mae": 7.9044444444444455, "naive_mae": 8.633333333333333}, {"start": "2024-10-31", "end": "2024-12-02", "mae": 21.669999999999998, "naive_mae": 23.633333333333333}], "review": false}}</script>
+<script>
+const get = id => document.getElementById(id);
+const {manifest, predictions, comparison, coverage, verified, monthly, largest, experiments, diagnostics} = JSON.parse(get("data").textContent);
+const labels = {naive:"Как вчера", ridge:"Ridge", knn:"kNN"};
+const fmt = (value, digits=3) => Number(value).toLocaleString("ru-RU", {maximumFractionDigits:digits, minimumFractionDigits:digits});
+const winner = comparison.find(row => row.model === manifest.selected_model);
+function addRow(table, values) {
+    const row = get(table).insertRow();
+    values.forEach(value => { row.insertCell().textContent = value; });
+}
+if (diagnostics) {
+    get("diagnostics").hidden = false;
+    const local = diagnostics.local;
+    const display = value => value == null ? "—" : fmt(value,2);
+    if (local) {
+        get("local-note").textContent = `${local.date} · Базовый прогноз при медианных признаках ${display(local.baseline)} · Прогноз для даты ${display(local.prediction)}`;
+        for (const row of local.neighbors) addRow("neighbors", [row.date, row.actual, display(row.distance)]);
+    }
+    for (const row of diagnostics.importance) {
+        const drift = diagnostics.drift.find(item => item.feature === row.feature);
+        const contribution = local?.contributions.find(item => item.feature === row.feature);
+        addRow("importance", [row.feature, display(contribution?.contribution), display(row.permutation),
+            display(row.ablation), display(drift.standardized_mean_shift) + (drift.flag ? " ⚑" : ""),
+            display(100 * drift.missing_rate_change)]);
+    }
+    for (const row of diagnostics.windows)
+        addRow("monitoring", [row.start + " — " + row.end, display(row.mae), display(row.naive_mae)]);
+    get("review").textContent = diagnostics.review
+        ? "Требуется проверка модели: MAE выше базовой в двух последовательных блоках."
+        : "Сигнала нет: MAE не превышает базовую в двух последовательных блоках.";
+}
+get("errors-title").textContent = "Ошибки по месяцам · " + labels[winner.model];
+for (const row of monthly) addRow("monthly", [row.month, row.days, fmt(row.mae), fmt(row.rmse)]);
+for (const row of largest) addRow("largest", [row.date, row.actual, fmt(row.forecast,1), fmt(row.error,1)]);
+get("experiment-count").textContent = "Сохранено запусков: " + experiments.length;
+for (const entry of experiments) {
+    const row = entry.result;
+    addRow("experiments", [entry.id, entry.config.train_end, entry.config.validation_end,
+        labels[row.model], row.parameter || "—", fmt(row.validation_mae), fmt(row.mae), fmt(row.rmse)]);
+    get("experiment-select").add(new Option(entry.id, entry.id));
+}
+function showTrials() {
+    get("trials").replaceChildren();
+    const entry = experiments.find(item => item.id === get("experiment-select").value);
+    for (const row of entry?.trials || [])
+        addRow("trials", [labels[row.model], row.parameter || "—", fmt(row.mae), fmt(row.rmse)]);
+}
+get("experiment-select").addEventListener("change", showTrials);
+showTrials();
+const next = manifest.next_day_forecast;
+get("next").textContent = next ? fmt(next.expected_hotspots, 1) + " очага" : "Прогноз недоступен";
+get("next-meta").textContent = next ? [next.date, coverage == null ? "" : "Наблюдения за " + coverage + " из 7 предыдущих суток"].filter(Boolean).join(" · ") : "Для расчёта нужны наблюдения за предыдущие сутки.";
+if (next && verified != null) {
+    get("verification").hidden = false;
+    get("verification").textContent = `NOAA HMS: ${verified} · Абсолютная ошибка ${fmt(Math.abs(next.expected_hotspots - verified), 2)} очага.`;
+}
+get("winner").textContent = labels[winner.model];
+get("winner-meta").textContent = "MAE на тесте " + fmt(winner.mae) + " очага за сутки";
+const split = manifest.split_sizes;
+get("days").textContent = split.train + split.validation + split.test;
+get("days-meta").textContent = `Обучение ${split.train} · Валидация ${split.validation} · Тест ${split.test}. Строк вне оценки ${manifest.excluded_rows}, включая строку для прогноза.`;
+for (const row of comparison) {
+    get("model").add(new Option(labels[row.model], row.model));
+    const tr = get("metrics").insertRow();
+    if (row === winner) tr.className = "selected";
+    for (const value of [labels[row.model], ...["validation_mae","mae","rmse","mae_gain_vs_naive"].map(key => fmt(row[key]))])
+        tr.insertCell().textContent = value;
+}
+get("model").value = winner.model;
+const first = predictions[0].date, last = predictions.at(-1).date;
+const start = get("start"), end = get("end"), chart = get("chart");
+for (const input of [start, end]) { input.min = first; input.max = last; }
+start.value = first; end.value = last;
+let plotted = [];
+const day = date => Date.parse(date + "T00:00:00Z") / 86400000;
+function draw() {
+    const model = get("model").value;
+    const width = chart.clientWidth, height = chart.clientHeight, scale = devicePixelRatio || 1;
+    chart.width = Math.round(width * scale); chart.height = Math.round(height * scale);
+    const ctx = chart.getContext("2d");
+    ctx.scale(scale, scale);
+    const from = start.value || first, to = end.value || last;
+    const shown = predictions.filter(row => row.date >= from && row.date <= to);
+    plotted = [];
+    get("detail").textContent = shown.length ? "Дней на графике: " + shown.length : "За выбранные даты нет результатов.";
+    if (!shown.length) return;
+    const x0 = 45, x1 = width-18, y0 = 20, y1 = height-37;
+    const max = Math.max(1, ...shown.flatMap(row => [Number(row.active_hotspots), Number(row[model])]));
+    const x = date => from === to ? (x0+x1)/2 : x0 + (day(date)-day(from))/(day(to)-day(from))*(x1-x0);
+    const y = value => y1 - Number(value)/max*(y1-y0);
+    ctx.font = "12px system-ui";
+    ctx.fillStyle = "#435950";
+    for (let i=0; i<=4; i++) {
+        const value = max*i/4, py = y(value);
+        ctx.strokeStyle = "#dce6df";
+        ctx.beginPath(); ctx.moveTo(x0,py); ctx.lineTo(x1,py); ctx.stroke();
+        ctx.fillText(fmt(value,0), 4, py+4);
+    }
+    ctx.fillText(from,x0,y1+22);
+    if (from !== to) ctx.fillText(to,x1-ctx.measureText(to).width,y1+22);
+    for (const [key,color] of [["active_hotspots","#006b56"],[model,"#a44812"]]) {
+        ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=1.8;
+        let previous;
+        for (const row of shown) {
+            const px=x(row.date), py=y(row[key]);
+            if (previous && day(row.date)-day(previous.date) === 1) {
+                ctx.beginPath(); ctx.moveTo(x(previous.date),y(previous[key])); ctx.lineTo(px,py); ctx.stroke();
+            }
+            ctx.beginPath(); ctx.arc(px,py,2.4,0,2*Math.PI); ctx.fill();
+            previous=row;
+        }
+    }
+    plotted = shown.map(row => [x(row.date),row]);
+}
+for (const control of [start,end,get("model")]) control.addEventListener("input",draw);
+chart.addEventListener("pointermove", event => {
+    if (!plotted.length) return;
+    const x = event.clientX-chart.getBoundingClientRect().left;
+    const row = plotted.reduce((a,b) => Math.abs(a[0]-x) <= Math.abs(b[0]-x) ? a : b)[1];
+    get("detail").textContent = `${row.date} · Факт ${row.active_hotspots} · ${labels[get("model").value]} ${fmt(row[get("model").value],1)}`;
+});
+new ResizeObserver(draw).observe(chart);
+draw();
+</script>
+</html>

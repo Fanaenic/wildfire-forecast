@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прогноз очагов лесных пожаров</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f1;color:#192c25;font:16px system-ui,sans-serif}
+header{background:#17342b;color:white;padding:36px max(5vw,24px)}
+h1{margin:0 0 8px;font-size:clamp(1.7rem,4vw,2.8rem)}
+h2{margin:0 0 14px;font-size:1.2rem}
+p{margin:7px 0;line-height:1.5}
+main{max-width:1230px;margin:auto;padding:24px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+section{background:#fff;border:1px solid #dce4dc;border-radius:14px;padding:20px;margin:0 0 16px}
+.value{font-size:1.9rem;font-weight:700;margin:3px 0}
+.muted{color:#4d6258;font-size:.9rem}
+label{display:grid;gap:5px;font-size:.9rem}
+.filters{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px}
+input,select{font:inherit;color:inherit;border:1px solid #a5b7ae;border-radius:6px;padding:7px;background:white}
+.canvas{position:relative}
+canvas{display:block;width:100%;height:320px}
+.legend{display:flex;gap:16px;flex-wrap:wrap}
+.actual{color:#006b56}.forecast{color:#a44812}
+.table{overflow-x:auto}
+table{border-collapse:collapse;width:100%;text-align:right;font-variant-numeric:tabular-nums}
+th,td{padding:10px;border-bottom:1px solid #e0e7e0;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+.selected{background:#ebf4ec}
+</style>
+<header>
+  <h1>Прогноз очагов лесных пожаров</h1>
+  <p>Архив NOAA HMS и Open-Meteo · Суточные наблюдения в UTC</p>
+</header>
+<main>
+  <div class="cards">
+    <section><h2>Прогноз после архива</h2><p class="value" id="next"></p><p class="muted" id="next-meta"></p><p class="muted" id="verification" hidden></p></section>
+    <section><h2>Модель по валидации</h2><p class="value" id="winner"></p><p class="muted" id="winner-meta"></p></section>
+    <section><h2>Дни в эксперименте</h2><p class="value" id="days"></p><p class="muted" id="days-meta"></p></section>
+  </div>
+  <section>
+    <h2>Факт и прогноз на отложенном тесте</h2>
+    <div class="filters">
+      <label>С даты<input type="date" id="start"></label>
+      <label>По дату<input type="date" id="end"></label>
+      <label>Модель<select id="model"></select></label>
+    </div>
+    <div class="legend"><span class="actual">● Факт</span><span class="forecast">● Прогноз</span></div>
+    <div class="canvas"><canvas id="chart" aria-label="Число очагов по дням" role="img"></canvas></div>
+    <p id="detail" class="muted" aria-live="polite"></p>
+    <p class="muted">Разрывы линий обозначают даты, исключённые из оценки. Координаты детекций сгруппированы в оценочные очаги.</p>
+  </section>
+  <section>
+    <h2>Сравнение моделей</h2>
+    <div class="table"><table>
+      <thead><tr><th scope="col">Модель</th><th scope="col">MAE валидации</th><th scope="col">MAE теста</th><th scope="col">RMSE теста</th><th scope="col">Выигрыш MAE</th></tr></thead>
+      <tbody id="metrics"></tbody>
+    </table></div>
+    <p class="muted">Ошибки и выигрыш относительно прогноза «как вчера» выражены в очагах за сутки.</p>
+  </section>
+  <section>
+    <h2 id="errors-title">Ошибки по месяцам</h2>
+    <div class="table"><table>
+      <thead><tr><th>Месяц</th><th>Дней</th><th>MAE</th><th>RMSE</th></tr></thead>
+      <tbody id="monthly"></tbody>
+    </table></div>
+    <h3>Три крупнейших промаха</h3>
+    <div class="table"><table>
+      <thead><tr><th>Дата</th><th>Факт</th><th>Прогноз</th><th>Абсолютная ошибка</th></tr></thead>
+      <tbody id="largest"></tbody>
+    </table></div>
+  </section>
+  <section>
+    <h2>Журнал экспериментов</h2>
+    <p class="muted" id="experiment-count"></p>
+    <div class="table"><table>
+      <thead><tr><th>ID</th><th>Конец обучения</th><th>Конец валидации</th><th>Модель</th><th>Параметр</th><th>MAE валидации</th><th>MAE теста</th><th>RMSE теста</th></tr></thead>
+      <tbody id="experiments"></tbody>
+    </table></div>
+    <label>Конфигурации запуска<select id="experiment-select"></select></label>
+    <div class="table"><table>
+      <thead><tr><th>Модель</th><th>Параметр</th><th>MAE валидации</th><th>RMSE валидации</th></tr></thead>
+      <tbody id="trials"></tbody>
+    </table></div>
+  </section>
+  <section id="diagnostics" hidden>
+    <h2>Интерпретация и мониторинг</h2>
+    <p id="local-note"></p>
+    <div class="table"><table>
+      <thead><tr><th>Признак</th><th>Вклад в прогноз</th><th>Δ MAE при перемешивании</th><th>Δ MAE при исключении</th><th>Сдвиг среднего, σ</th><th>Δ пропусков, п.п.</th></tr></thead>
+      <tbody id="importance"></tbody>
+    </table></div>
+    <details><summary>Исторические соседи прогноза kNN</summary>
+      <table><thead><tr><th>Дата</th><th>Очагов</th><th>Расстояние</th></tr></thead><tbody id="neighbors"></tbody></table>
+    </details>
+    <h3>Ошибки за каждые 30 оценённых суток</h3>
+    <p id="review" class="muted"></p>
+    <p class="muted">В сигнале участвуют полные блоки. Значок ⚑ отмечает сдвиг среднего на одно стандартное отклонение или изменение доли пропусков на 10 п.п.</p>
+    <div class="table"><table>
+      <thead><tr><th>Период</th><th>MAE модели</th><th>MAE «как вчера»</th></tr></thead>
+      <tbody id="monitoring"></tbody>
+    </table></div>
+  </section>
+</main>
+<script type="application/json" id="data">__DASHBOARD_DATA__</script>
+<script>
+const get = id => document.getElementById(id);
+const {manifest, predictions, comparison, coverage, verified, monthly, largest, experiments, diagnostics} = JSON.parse(get("data").textContent);
+const labels = {naive:"Как вчера", ridge:"Ridge", knn:"kNN"};
+const fmt = (value, digits=3) => Number(value).toLocaleString("ru-RU", {maximumFractionDigits:digits, minimumFractionDigits:digits});
+const winner = comparison.find(row => row.model === manifest.selected_model);
+function addRow(table, values) {
+    const row = get(table).insertRow();
+    values.forEach(value => { row.insertCell().textContent = value; });
+}
+if (diagnostics) {
+    get("diagnostics").hidden = false;
+    const local = diagnostics.local;
+    const display = value => value == null ? "—" : fmt(value,2);
+    if (local) {
+        get("local-note").textContent = `${local.date} · Базовый прогноз при медианных признаках ${display(local.baseline)} · Прогноз для даты ${display(local.prediction)}`;
+        for (const row of local.neighbors) addRow("neighbors", [row.date, row.actual, display(row.distance)]);
+    }
+    for (const row of diagnostics.importance) {
+        const drift = diagnostics.drift.find(item => item.feature === row.feature);
+        const contribution = local?.contributions.find(item => item.feature === row.feature);
+        addRow("importance", [row.feature, display(contribution?.contribution), display(row.permutation),
+            display(row.ablation), display(drift.standardized_mean_shift) + (drift.flag ? " ⚑" : ""),
+            display(100 * drift.missing_rate_change)]);
+    }
+    for (const row of diagnostics.windows)
+        addRow("monitoring", [row.start + " — " + row.end, display(row.mae), display(row.naive_mae)]);
+    get("review").textContent = diagnostics.review
+        ? "Требуется проверка модели: MAE выше базовой в двух последовательных блоках."
+        : "Сигнала нет: MAE не превышает базовую в двух последовательных блоках.";
+}
+get("errors-title").textContent = "Ошибки по месяцам · " + labels[winner.model];
+for (const row of monthly) addRow("monthly", [row.month, row.days, fmt(row.mae), fmt(row.rmse)]);
+for (const row of largest) addRow("largest", [row.date, row.actual, fmt(row.forecast,1), fmt(row.error,1)]);
+get("experiment-count").textContent = "Сохранено запусков: " + experiments.length;
+for (const entry of experiments) {
+    const row = entry.result;
+    addRow("experiments", [entry.id, entry.config.train_end, entry.config.validation_end,
+        labels[row.model], row.parameter || "—", fmt(row.validation_mae), fmt(row.mae), fmt(row.rmse)]);
+    get("experiment-select").add(new Option(entry.id, entry.id));
+}
+function showTrials() {
+    get("trials").replaceChildren();
+    const entry = experiments.find(item => item.id === get("experiment-select").value);
+    for (const row of entry?.trials || [])
+        addRow("trials", [labels[row.model], row.parameter || "—", fmt(row.mae), fmt(row.rmse)]);
+}
+get("experiment-select").addEventListener("change", showTrials);
+showTrials();
+const next = manifest.next_day_forecast;
+get("next").textContent = next ? fmt(next.expected_hotspots, 1) + " очага" : "Прогноз недоступен";
+get("next-meta").textContent = next ? [next.date, coverage == null ? "" : "Наблюдения за " + coverage + " из 7 предыдущих суток"].filter(Boolean).join(" · ") : "Для расчёта нужны наблюдения за предыдущие сутки.";
+if (next && verified != null) {
+    get("verification").hidden = false;
+    get("verification").textContent = `NOAA HMS: ${verified} · Абсолютная ошибка ${fmt(Math.abs(next.expected_hotspots - verified), 2)} очага.`;
+}
+get("winner").textContent = labels[winner.model];
+get("winner-meta").textContent = "MAE на тесте " + fmt(winner.mae) + " очага за сутки";
+const split = manifest.split_sizes;
+get("days").textContent = split.train + split.validation + split.test;
+get("days-meta").textContent = `Обучение ${split.train} · Валидация ${split.validation} · Тест ${split.test}. Строк вне оценки ${manifest.excluded_rows}, включая строку для прогноза.`;
+for (const row of comparison) {
+    get("model").add(new Option(labels[row.model], row.model));
+    const tr = get("metrics").insertRow();
+    if (row === winner) tr.className = "selected";
+    for (const value of [labels[row.model], ...["validation_mae","mae","rmse","mae_gain_vs_naive"].map(key => fmt(row[key]))])
+        tr.insertCell().textContent = value;
+}
+get("model").value = winner.model;
+const first = predictions[0].date, last = predictions.at(-1).date;
+const start = get("start"), end = get("end"), chart = get("chart");
+for (const input of [start, end]) { input.min = first; input.max = last; }
+start.value = first; end.value = last;
+let plotted = [];
+const day = date => Date.parse(date + "T00:00:00Z") / 86400000;
+function draw() {
+    const model = get("model").value;
+    const width = chart.clientWidth, height = chart.clientHeight, scale = devicePixelRatio || 1;
+    chart.width = Math.round(width * scale); chart.height = Math.round(height * scale);
+    const ctx = chart.getContext("2d");
+    ctx.scale(scale, scale);
+    const from = start.value || first, to = end.value || last;
+    const shown = predictions.filter(row => row.date >= from && row.date <= to);
+    plotted = [];
+    get("detail").textContent = shown.length ? "Дней на графике: " + shown.length : "За выбранные даты нет результатов.";
+    if (!shown.length) return;
+    const x0 = 45, x1 = width-18, y0 = 20, y1 = height-37;
+    const max = Math.max(1, ...shown.flatMap(row => [Number(row.active_hotspots), Number(row[model])]));
+    const x = date => from === to ? (x0+x1)/2 : x0 + (day(date)-day(from))/(day(to)-day(from))*(x1-x0);
+    const y = value => y1 - Number(value)/max*(y1-y0);
+    ctx.font = "12px system-ui";
+    ctx.fillStyle = "#435950";
+    for (let i=0; i<=4; i++) {
+        const value = max*i/4, py = y(value);
+        ctx.strokeStyle = "#dce6df";
+        ctx.beginPath(); ctx.moveTo(x0,py); ctx.lineTo(x1,py); ctx.stroke();
+        ctx.fillText(fmt(value,0), 4, py+4);
+    }
+    ctx.fillText(from,x0,y1+22);
+    if (from !== to) ctx.fillText(to,x1-ctx.measureText(to).width,y1+22);
+    for (const [key,color] of [["active_hotspots","#006b56"],[model,"#a44812"]]) {
+        ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=1.8;
+        let previous;
+        for (const row of shown) {
+            const px=x(row.date), py=y(row[key]);
+            if (previous && day(row.date)-day(previous.date) === 1) {
+                ctx.beginPath(); ctx.moveTo(x(previous.date),y(previous[key])); ctx.lineTo(px,py); ctx.stroke();
+            }
+            ctx.beginPath(); ctx.arc(px,py,2.4,0,2*Math.PI); ctx.fill();
+            previous=row;
+        }
+    }
+    plotted = shown.map(row => [x(row.date),row]);
+}
+for (const control of [start,end,get("model")]) control.addEventListener("input",draw);
+chart.addEventListener("pointermove", event => {
+    if (!plotted.length) return;
+    const x = event.clientX-chart.getBoundingClientRect().left;
+    const row = plotted.reduce((a,b) => Math.abs(a[0]-x) <= Math.abs(b[0]-x) ? a : b)[1];
+    get("detail").textContent = `${row.date} · Факт ${row.active_hotspots} · ${labels[get("model").value]} ${fmt(row[get("model").value],1)}`;
+});
+new ResizeObserver(draw).observe(chart);
+draw();
+</script>
+</html>
